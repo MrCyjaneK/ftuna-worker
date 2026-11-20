@@ -1,10 +1,114 @@
 import { document } from "./html.ts";
 
+export function parseHash(hash: string): { version: string; name: string } {
+  let raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {
+    return { version: "", name: "" };
+  }
+  const slash = raw.indexOf("/");
+  const version = slash === -1 ? raw : raw.slice(0, slash);
+  const name = slash === -1 ? "" : raw.slice(slash + 1);
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(version)) return { version: "", name: "" };
+  return { version, name };
+}
+
+export function findRecipe(recipes: unknown, name: string): unknown {
+  if (typeof name !== "string" || name === "" || !Array.isArray(recipes)) return undefined;
+  for (const recipe of recipes) {
+    if (recipe && typeof recipe === "object" && "name" in recipe && recipe.name === name) return recipe;
+  }
+  return undefined;
+}
+
+export function httpURL(value: unknown): string {
+  if (typeof value !== "string" || value === "") return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" || url.protocol === "http:") return url.href;
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+export function archOrder(recipe: unknown, rpms: unknown): string[] {
+  const keys = rpms && typeof rpms === "object" ? Object.keys(rpms) : [];
+  const listed =
+    recipe && typeof recipe === "object" && "arches" in recipe && Array.isArray(recipe.arches) ? recipe.arches : [];
+  const preferred: string[] = [];
+  for (const arch of listed) {
+    if (typeof arch !== "string" || arch === "src" || arch === "" || keys.indexOf(arch) === -1) continue;
+    if (preferred.indexOf(arch) === -1) preferred.push(arch);
+  }
+  const rest = keys.filter(function (arch) {
+    return arch !== "src" && preferred.indexOf(arch) === -1;
+  });
+  if (keys.indexOf("src") !== -1) rest.push("src");
+  return preferred.concat(rest);
+}
+
+export function archLabel(arch: unknown): string {
+  return arch === "src" ? "source" : typeof arch === "string" ? arch : "";
+}
+
+export function screenshotURLs(recipe: unknown): string[] {
+  if (!recipe || typeof recipe !== "object" || !("screenshots" in recipe) || !Array.isArray(recipe.screenshots)) {
+    return [];
+  }
+  const urls: string[] = [];
+  for (const shot of recipe.screenshots) {
+    const url = httpURL(shot);
+    if (url) urls.push(url);
+  }
+  return urls;
+}
+
+export async function readCatalog(
+  response: Response,
+  onProgress?: (loaded: number, total: number | null) => void,
+): Promise<unknown> {
+  const header = response.headers.get("content-length");
+  const parsed = header == null || header === "" ? NaN : Number(header);
+  const total = Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  if (!response.body) throw new Error("empty body");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  for (;;) {
+    const step = await reader.read();
+    if (step.done) break;
+    chunks.push(step.value);
+    loaded += step.value.byteLength;
+    if (onProgress) onProgress(loaded, total);
+  }
+  let size = 0;
+  for (const chunk of chunks) size += chunk.byteLength;
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 const css = `
 body { max-width: 46rem; }
 .lead { margin-bottom: 1rem; }
+progress {
+  display: block;
+  width: 100%;
+  height: 0.35rem;
+  margin: 0 0 1rem;
+  border: 0;
+  border-radius: 999px;
+  accent-color: var(--link);
+}
+progress[hidden] { display: none; }
 .versions, .summary { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.versions[hidden] { display: none; }
+.versions[hidden], .summary[hidden] { display: none; }
 .versions { margin: 0 0 0.9rem; }
 .summary { margin: 0 0 1.15rem; }
 .versions a, .summary button {
@@ -27,37 +131,20 @@ body { max-width: 46rem; }
 .recipes { list-style: none; padding: 0; margin: 0; }
 .recipes > li { border-top: 1px solid var(--line); }
 .recipes > li:last-child { border-bottom: 1px solid var(--line); }
-.recipes a { display: inline; padding: 0; }
-.recipes a:hover { background: none; }
-details > summary {
+.recipes > li > a {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.15rem 0.85rem;
-  position: relative;
-  padding: 0.7rem 0.15rem 0.7rem 1.2rem;
-  cursor: pointer;
-  list-style: none;
+  padding: 0.7rem 0.15rem;
+  color: inherit;
+  text-decoration: none;
 }
-details > summary::-webkit-details-marker { display: none; }
-details > summary::marker { content: ""; }
-details > summary::before {
-  content: "";
-  position: absolute;
-  left: 0.05rem;
-  top: 1.05rem;
-  width: 0.35rem;
-  height: 0.35rem;
-  border-right: 1.5px solid var(--muted);
-  border-bottom: 1.5px solid var(--muted);
-  transform: rotate(-45deg);
-}
-details[open] > summary::before { top: 0.95rem; transform: rotate(45deg); }
-details[open] > summary { background: var(--row); }
+.recipes > li > a:hover { background: var(--row); }
 .name { flex: 1 1 12rem; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.name a { color: inherit; text-decoration: none; }
-.name a:hover { color: var(--link); }
 .icon { width: 1.25rem; height: 1.25rem; margin-right: 0.45rem; border-radius: 0.2rem; vertical-align: -0.2rem; object-fit: cover; }
+h2 { display: flex; align-items: center; gap: 0.55rem; font-size: 1.35rem; margin: 0.2rem 0 0.35rem; }
+.icon.lg { width: 2.5rem; height: 2.5rem; margin: 0; }
 .commit { color: var(--muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .state { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .state.failed { color: #9c3412; }
@@ -65,16 +152,23 @@ details[open] > summary { background: var(--row); }
 .state.built, .state.current { color: #1d6b3a; }
 .state.pending { color: #8a5a00; }
 .state.skipped { color: var(--muted); }
-.more { padding: 0.15rem 0.15rem 0.9rem 1.2rem; }
+.back { margin: 0 0 0.8rem; }
+.back a, .source a { color: var(--link); }
+.source { overflow-wrap: anywhere; }
+.more { padding: 0.2rem 0 0.4rem; }
 .more p { margin: 0.4rem 0; }
 .desc { white-space: pre-wrap; }
 .meta, .arch { color: var(--muted); }
 .arch { margin: 0.85rem 0 0.1rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .error { color: #9c3412; overflow-wrap: anywhere; }
+.shots { display: flex; gap: 0.6rem; overflow-x: auto; margin: 0.9rem 0 1rem; }
+.shots a { display: block; padding: 0; flex: 0 0 auto; }
+.shots a:hover { background: none; }
+.shots img { height: 16rem; width: auto; border-radius: 0.4rem; border: 1px solid var(--line); background: var(--row); }
 .rpms { list-style: none; padding: 0; margin: 0.1rem 0 0.35rem; }
 .rpms li, .rpms li:last-child { border: 0; margin: 0.12rem 0; }
-.rpms a { color: var(--link); overflow-wrap: anywhere; }
-.rpms a:hover { text-decoration: underline; }
+.rpms a { display: inline; padding: 0; color: var(--link); overflow-wrap: anywhere; }
+.rpms a:hover { background: none; text-decoration: underline; }
 .log {
   font: 0.78rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
@@ -92,57 +186,115 @@ details[open] > summary { background: var(--row); }
 }
 `;
 
-const script = `
-const VERSION = /^\\d+\\.\\d+\\.\\d+\\.\\d+$/;
+const client = `
 const STATES = ["building", "failed", "pending", "built", "current", "skipped"];
 const lead = document.querySelector("#lead");
 const versionsEl = document.querySelector("#versions");
 const summaryEl = document.querySelector("#summary");
 const listEl = document.querySelector("#list");
+const progressEl = document.querySelector("#progress");
 let ticket = 0;
 let status = null;
 let filter = "";
 let version = "";
+let name = "";
+let versions = [];
+let loadingVersion = "";
 
 addEventListener("hashchange", function () { load(); });
 load();
 
 async function load() {
-  const mine = ++ticket;
-  filter = "";
-  lead.textContent = "Loading…";
-  summaryEl.replaceChildren();
-  listEl.replaceChildren();
-  let versions = [];
-  try {
-    versions = await listVersions();
-  } catch (err) {
-    versions = [];
-  }
-  if (mine !== ticket) return;
-  let hash = "";
-  try { hash = decodeURIComponent(location.hash.slice(1)); } catch (err) { hash = ""; }
-  version = VERSION.test(hash) ? hash : (versions[0] || "");
-  if (!version) {
-    lead.textContent = "No Sailfish OS versions in the catalog.";
-    renderVersions([]);
+  const target = parseHash(location.hash);
+  if (status && target.version && target.version === version) {
+    name = target.name;
+    syncHash();
+    render();
     return;
   }
-  if (versions.indexOf(version) === -1) versions.unshift(version);
-  if (location.hash !== "#" + version) history.replaceState(null, "", "#" + version);
-  renderVersions(versions);
-  lead.textContent = "Loading " + version + "…";
+  if (loadingVersion && target.version && target.version === loadingVersion) {
+    name = target.name;
+    return;
+  }
+  const mine = ++ticket;
+  filter = "";
+  status = null;
+  version = "";
+  name = target.name;
+  loadingVersion = "";
+  lead.textContent = "Loading…";
+  document.title = "Packaging";
+  summaryEl.replaceChildren();
+  summaryEl.hidden = true;
+  listEl.replaceChildren();
+  hideProgress();
+  let found = [];
+  try {
+    found = await listVersions();
+  } catch (err) {
+    found = [];
+  }
+  if (mine !== ticket) return;
+  versions = found;
+  let chosen = target.version;
+  if (chosen && versions.indexOf(chosen) === -1) versions.unshift(chosen);
+  if (!chosen) {
+    chosen = versions[0] || "";
+    name = "";
+  }
+  if (!chosen) {
+    lead.textContent = "No Sailfish OS versions in the catalog.";
+    renderVersions();
+    return;
+  }
+  version = chosen;
+  loadingVersion = chosen;
+  syncHash();
+  renderVersions();
+  lead.textContent = "Downloading the " + version + " catalog…";
+  showProgress();
   try {
     const response = await fetch("/" + encodeURIComponent(version) + "/status.json");
     if (!response.ok) throw new Error(String(response.status));
-    status = await response.json();
+    const data = await readCatalog(response, function (loaded, total) {
+      if (mine !== ticket) return;
+      setProgress(loaded, total);
+    });
+    if (mine !== ticket) return;
+    status = data;
+    loadingVersion = "";
+    const latest = parseHash(location.hash);
+    if (latest.version === version) name = latest.name;
+    hideProgress();
+    render();
   } catch (err) {
     if (mine !== ticket) return;
+    loadingVersion = "";
+    hideProgress();
     lead.textContent = "Could not load " + version + "/status.json.";
-    return;
   }
-  if (mine !== ticket) return;
-  render();
+}
+
+function syncHash() {
+  if (!version) return;
+  const next = name ? version + "/" + encodeURIComponent(name) : version;
+  if (location.hash !== "#" + next) history.replaceState(null, "", "#" + next);
+}
+
+function showProgress() {
+  progressEl.hidden = false;
+  progressEl.removeAttribute("value");
+}
+
+function setProgress(loaded, total) {
+  if (total == null) return;
+  progressEl.max = total;
+  progressEl.value = loaded;
+}
+
+function hideProgress() {
+  progressEl.hidden = true;
+  progressEl.removeAttribute("value");
 }
 
 async function listVersions() {
@@ -167,7 +319,7 @@ function compareVersions(a, b) {
   return 0;
 }
 
-function renderVersions(versions) {
+function renderVersions() {
   versionsEl.replaceChildren();
   versionsEl.hidden = versions.length === 0;
   for (const item of versions) {
@@ -182,6 +334,14 @@ function renderVersions(versions) {
 function render() {
   const when = formatTime(status.updated);
   lead.textContent = (status.sfos || version) + (when ? " · updated " + when : "");
+  document.title = name ? name + " · Packaging" : "Packaging";
+  if (name) {
+    summaryEl.replaceChildren();
+    summaryEl.hidden = true;
+    renderPackage();
+    return;
+  }
+  summaryEl.hidden = false;
   renderSummary();
   renderList();
 }
@@ -250,10 +410,10 @@ function rank(state) {
 
 function recipeItem(recipe) {
   const li = document.createElement("li");
-  const details = document.createElement("details");
-  const summary = document.createElement("summary");
-  const name = document.createElement("span");
-  name.className = "name";
+  const link = document.createElement("a");
+  link.href = "#" + version + "/" + encodeURIComponent(recipe.name || "");
+  const label = document.createElement("span");
+  label.className = "name";
   const icon = httpURL(recipe.icon);
   if (icon) {
     const img = document.createElement("img");
@@ -261,39 +421,104 @@ function recipeItem(recipe) {
     img.alt = "";
     img.src = icon;
     img.addEventListener("error", function () { img.remove(); });
-    name.append(img);
+    label.append(img);
   }
-  const href = httpURL(recipe.url);
-  const label = recipe.name || recipe.id || "recipe";
-  if (href) {
-    const link = document.createElement("a");
-    link.href = href;
-    link.textContent = label;
-    name.append(link);
-  } else {
-    name.append(document.createTextNode(label));
-  }
+  label.append(document.createTextNode(recipe.name || "recipe"));
   const state = document.createElement("span");
   state.className = "state" + (recipe.state ? " " + recipe.state : "");
   state.textContent = recipe.state || "";
   const commit = document.createElement("span");
   commit.className = "commit";
   commit.textContent = commitLabel(recipe);
-  summary.append(name, state, commit);
-  details.append(summary, recipeBody(recipe, details));
-  li.append(details);
+  link.append(label, state, commit);
+  li.append(link);
   return li;
 }
 
-function recipeBody(recipe, details) {
-  const body = document.createElement("div");
-  body.className = "more";
+function renderPackage() {
+  listEl.replaceChildren();
+  const back = document.createElement("p");
+  back.className = "back";
+  const backLink = document.createElement("a");
+  backLink.href = "#" + version;
+  backLink.textContent = "All packages";
+  back.append(backLink);
+  listEl.append(back);
+  const recipe = findRecipe(status.recipes, name);
+  if (!recipe) {
+    const missing = document.createElement("p");
+    missing.className = "detail";
+    missing.textContent = "No package named " + name + ".";
+    listEl.append(missing);
+    return;
+  }
+  const heading = document.createElement("h2");
+  const icon = httpURL(recipe.icon);
+  if (icon) {
+    const img = document.createElement("img");
+    img.className = "icon lg";
+    img.alt = "";
+    img.src = icon;
+    img.addEventListener("error", function () { img.remove(); });
+    heading.append(img);
+  }
+  heading.append(document.createTextNode(recipe.name || name));
+  listEl.append(heading);
+  listEl.append(stateLine(recipe));
+  const source = httpURL(recipe.url);
+  if (source) {
+    const p = document.createElement("p");
+    p.className = "source";
+    const link = document.createElement("a");
+    link.href = source;
+    link.textContent = source;
+    p.append(link);
+    listEl.append(p);
+  }
   if (recipe.description) {
     const desc = document.createElement("p");
     desc.className = "desc";
     desc.textContent = recipe.description;
-    body.append(desc);
+    listEl.append(desc);
   }
+  const shots = screenshotURLs(recipe);
+  if (shots.length) {
+    const row = document.createElement("div");
+    row.className = "shots";
+    for (const url of shots) {
+      const link = document.createElement("a");
+      link.href = url;
+      const img = document.createElement("img");
+      img.alt = "Screenshot";
+      img.src = url;
+      img.addEventListener("error", function () { link.remove(); });
+      link.append(img);
+      row.append(link);
+    }
+    listEl.append(row);
+  }
+  listEl.append(recipeDetails(recipe));
+}
+
+function stateLine(recipe) {
+  const p = document.createElement("p");
+  const state = document.createElement("span");
+  state.className = "state" + (recipe.state ? " " + recipe.state : "");
+  state.textContent = recipe.state || "";
+  p.append(state);
+  const commit = commitLabel(recipe);
+  if (commit) {
+    const span = document.createElement("span");
+    span.className = "commit";
+    span.textContent = commit;
+    p.append(document.createTextNode(" "), span);
+  }
+  return p;
+}
+
+function recipeDetails(recipe) {
+  const body = document.createElement("div");
+  body.className = "more";
   const bits = [];
   if (recipe.id) bits.push(recipe.id);
   if (recipe.path && recipe.path !== ".") bits.push(recipe.path);
@@ -319,7 +544,7 @@ function recipeBody(recipe, details) {
     packages.sort(function (a, b) { return rpmRank(a) - rpmRank(b) || String(a.name || "").localeCompare(String(b.name || "")); });
     const heading = document.createElement("p");
     heading.className = "arch";
-    heading.textContent = arch;
+    heading.textContent = archLabel(arch);
     body.append(heading);
     const ul = document.createElement("ul");
     ul.className = "rpms";
@@ -339,36 +564,27 @@ function recipeBody(recipe, details) {
     }
     body.append(ul);
   }
-  appendLog(body, details, recipe.error);
-  appendLog(body, details, recipe.log);
+  appendLog(body, recipe.error);
+  appendLog(body, recipe.log);
   return body;
 }
 
-function appendLog(body, details, text) {
+function appendLog(body, text) {
   if (typeof text !== "string" || !text.trim()) return;
   const pre = document.createElement("pre");
   pre.className = "log";
-  details.addEventListener("toggle", function () {
-    if (details.open && pre.textContent === "") pre.textContent = text;
-  });
+  pre.textContent = text;
   body.append(pre);
 }
 
-function archOrder(recipe, rpms) {
-  const keys = Object.keys(rpms);
-  const preferred = Array.isArray(recipe.arches) ? recipe.arches.filter(function (arch) { return keys.indexOf(arch) !== -1; }) : [];
-  const rest = keys.filter(function (arch) { return preferred.indexOf(arch) === -1; });
-  return preferred.concat(rest);
-}
-
 function rpmRank(rpm) {
-  const name = String(rpm.name || "");
-  return name.endsWith("-debuginfo") || name.endsWith("-debugsource") ? 1 : 0;
+  const pkg = String(rpm.name || "");
+  return pkg.endsWith("-debuginfo") || pkg.endsWith("-debugsource") ? 1 : 0;
 }
 
 function rpmLabel(rpm) {
-  const version = rpm.version && rpm.release ? rpm.version + "-" + rpm.release : rpm.version;
-  return [rpm.name, version].filter(Boolean).join(" ") || rpm.file || "package";
+  const rpmVersion = rpm.version && rpm.release ? rpm.version + "-" + rpm.release : rpm.version;
+  return [rpm.name, rpmVersion].filter(Boolean).join(" ") || rpm.file || "package";
 }
 
 function rpmHref(arch, file) {
@@ -398,24 +614,20 @@ function formatTime(value) {
   const minutes = String(date.getUTCMinutes()).padStart(2, "0");
   return day + " " + months[date.getUTCMonth()] + " " + date.getUTCFullYear() + ", " + hours + ":" + minutes + " UTC";
 }
-
-function httpURL(value) {
-  if (typeof value !== "string" || value === "") return "";
-  try {
-    const url = new URL(value);
-    if (url.protocol === "https:" || url.protocol === "http:") return url.href;
-  } catch (err) {}
-  return "";
-}
 `;
+
+const script = [parseHash, findRecipe, httpURL, archOrder, archLabel, screenshotURLs, readCatalog]
+  .map((fn) => fn.toString())
+  .join("\n") + client;
 
 export const statusPage = document(
   "Packaging",
   `<p class="brand"><a href="https://ftuna.eu/">FTuna</a></p>
 <h1>Packaging</h1>
 <p class="lead" id="lead" aria-live="polite">Loading…</p>
+<progress id="progress" hidden aria-label="Catalog download"></progress>
 <nav id="versions" class="versions" aria-label="Sailfish OS version" hidden></nav>
-<div id="summary" class="summary" role="group" aria-label="Recipe state"></div>
+<div id="summary" class="summary" role="group" aria-label="Recipe state" hidden></div>
 <div id="list"></div>
 <script>${script}</script>`,
   css,
