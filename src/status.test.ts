@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import worker from "./index.ts";
-import { archLabel, archOrder, findRecipe, parseHash, readCatalog, screenshotURLs, statusPage } from "./status.ts";
+import { archLabel, archOrder, archStates, findRecipe, parseHash, readCatalog, screenshotURLs, statusPage } from "./status.ts";
 
 test("parseHash reads a version and a package name", () => {
   assert.deepEqual(parseHash("#5.1.0.11"), { version: "5.1.0.11", name: "" });
@@ -39,6 +39,32 @@ test("archOrder lists the source repository after the binaries", () => {
   assert.deepEqual(archOrder(null, null), []);
   assert.equal(archLabel("src"), "source");
   assert.equal(archLabel("aarch64"), "aarch64");
+});
+
+test("archStates uses the per-arch record and falls back to the recipe state", () => {
+  assert.deepEqual(
+    archStates({
+      state: "pending",
+      arches: ["aarch64", "armv7hl", "i486", "aarch64", ""],
+      arch_state: { aarch64: "built", armv7hl: "building" },
+    }),
+    [
+      { arch: "aarch64", state: "built" },
+      { arch: "armv7hl", state: "building" },
+      { arch: "i486", state: "pending" },
+    ],
+  );
+  assert.deepEqual(
+    archStates({ state: "building", arches: ["aarch64", "armv7hl", "i486"] }),
+    [
+      { arch: "aarch64", state: "building" },
+      { arch: "armv7hl", state: "building" },
+      { arch: "i486", state: "building" },
+    ],
+  );
+  assert.deepEqual(archStates({ state: "failed", arches: ["src"] }), [{ arch: "src", state: "failed" }]);
+  assert.deepEqual(archStates({ state: "pending" }), []);
+  assert.deepEqual(archStates(null), []);
 });
 
 test("screenshotURLs keeps http and https", () => {
@@ -103,6 +129,7 @@ test("status page follows accept", async () => {
   const script = page.match(/<script>([\s\S]*)<\/script>/)?.[1] ?? "";
   assert.doesNotThrow(() => new Function(script));
   assert.match(script, /archLabel\(arch\)/);
+  assert.match(script, /archStates\(recipe\)/);
   assert.match(script, /source/);
 
   const plain = await worker.fetch(new Request("https://repo-oss.ftuna.eu/status"), {} as Env);

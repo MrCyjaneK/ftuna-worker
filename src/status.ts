@@ -53,6 +53,26 @@ export function archLabel(arch: unknown): string {
   return arch === "src" ? "source" : typeof arch === "string" ? arch : "";
 }
 
+// arch_state is written by the builder, one state per architecture. A catalog
+// from before that field repeats the recipe state for each architecture.
+export function archStates(recipe: unknown): { arch: string; state: string }[] {
+  if (!recipe || typeof recipe !== "object") return [];
+  const fallback = "state" in recipe && typeof recipe.state === "string" ? recipe.state : "";
+  const listed = "arches" in recipe && Array.isArray(recipe.arches) ? recipe.arches : [];
+  const recorded = new Map<string, string>();
+  if ("arch_state" in recipe && recipe.arch_state && typeof recipe.arch_state === "object" && !Array.isArray(recipe.arch_state)) {
+    for (const [key, value] of Object.entries(recipe.arch_state)) {
+      if (typeof value === "string" && value !== "") recorded.set(key, value);
+    }
+  }
+  const out: { arch: string; state: string }[] = [];
+  for (const arch of listed) {
+    if (typeof arch !== "string" || arch === "" || out.some((item) => item.arch === arch)) continue;
+    out.push({ arch, state: recorded.get(arch) || fallback });
+  }
+  return out;
+}
+
 export function screenshotURLs(recipe: unknown): string[] {
   if (!recipe || typeof recipe !== "object" || !("screenshots" in recipe) || !Array.isArray(recipe.screenshots)) {
     return [];
@@ -135,17 +155,21 @@ progress[hidden] { display: none; }
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.15rem 0.85rem;
+  column-gap: 0.85rem;
+  row-gap: 0.28rem;
   padding: 0.7rem 0.15rem;
   color: inherit;
   text-decoration: none;
 }
 .recipes > li > a:hover { background: var(--row); }
 .name { flex: 1 1 12rem; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.archs { display: flex; flex-wrap: wrap; gap: 0.12rem 0.7rem; flex: 1 1 100%; }
+.archs .pair { white-space: nowrap; }
+.archs .arch-name { color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; margin-right: 0.28rem; }
 .icon { width: 1.25rem; height: 1.25rem; margin-right: 0.45rem; border-radius: 0.2rem; vertical-align: -0.2rem; object-fit: cover; }
 h2 { display: flex; align-items: center; gap: 0.55rem; font-size: 1.35rem; margin: 0.2rem 0 0.35rem; }
 .icon.lg { width: 2.5rem; height: 2.5rem; margin: 0; }
-.commit { color: var(--muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.commit { margin-left: auto; color: var(--muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .state { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .state.failed { color: #9c3412; }
 .state.building { color: var(--link); }
@@ -424,15 +448,41 @@ function recipeItem(recipe) {
     label.append(img);
   }
   label.append(document.createTextNode(recipe.name || "recipe"));
-  const state = document.createElement("span");
-  state.className = "state" + (recipe.state ? " " + recipe.state : "");
-  state.textContent = recipe.state || "";
+  link.append(label);
   const commit = document.createElement("span");
   commit.className = "commit";
   commit.textContent = commitLabel(recipe);
-  link.append(label, state, commit);
+  const arches = archStates(recipe);
+  if (arches.length) {
+    link.append(commit, archStatesEl(arches));
+  } else {
+    if (recipe.state) link.append(stateEl(recipe.state));
+    link.append(commit);
+  }
   li.append(link);
   return li;
+}
+
+function archStatesEl(arches) {
+  const group = document.createElement("span");
+  group.className = "archs";
+  for (const item of arches) {
+    const pair = document.createElement("span");
+    pair.className = "pair";
+    const arch = document.createElement("span");
+    arch.className = "arch-name";
+    arch.textContent = archLabel(item.arch);
+    pair.append(arch, stateEl(item.state));
+    group.append(pair);
+  }
+  return group;
+}
+
+function stateEl(value) {
+  const state = document.createElement("span");
+  state.className = "state" + (value ? " " + value : "");
+  state.textContent = value || "";
+  return state;
 }
 
 function renderPackage() {
@@ -502,10 +552,9 @@ function renderPackage() {
 
 function stateLine(recipe) {
   const p = document.createElement("p");
-  const state = document.createElement("span");
-  state.className = "state" + (recipe.state ? " " + recipe.state : "");
-  state.textContent = recipe.state || "";
-  p.append(state);
+  const arches = archStates(recipe);
+  if (arches.length) p.append(archStatesEl(arches));
+  else p.append(stateEl(recipe.state));
   const commit = commitLabel(recipe);
   if (commit) {
     const span = document.createElement("span");
@@ -616,7 +665,7 @@ function formatTime(value) {
 }
 `;
 
-const script = [parseHash, findRecipe, httpURL, archOrder, archLabel, screenshotURLs, readCatalog]
+const script = [parseHash, findRecipe, httpURL, archOrder, archLabel, archStates, screenshotURLs, readCatalog]
   .map((fn) => fn.toString())
   .join("\n") + client;
 
