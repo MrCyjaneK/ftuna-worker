@@ -50,6 +50,10 @@ test("paths are a repo and nothing else", () => {
   assert.equal(allowPath("aarch64/github.com/owner/name/app.rpm"), true);
   assert.equal(allowPath("aarch64/repodata/repomd.xml"), true);
   assert.equal(allowPath("aarch64/repodata/ab-primary.xml.gz"), true);
+  assert.equal(allowPath("src/app-1.src.rpm"), true);
+  assert.equal(allowPath("src/github.com/owner/name/app-1.src.rpm"), true);
+  assert.equal(allowPath("src/repodata/repomd.xml"), true);
+  assert.equal(allowPath("src/repodata/ab-primary.xml.gz"), true);
   assert.equal(allowPath("info.json.xz"), true);
   assert.equal(allowPath("../x.rpm"), false);
   assert.equal(allowPath("aarch64/../../x.rpm"), false);

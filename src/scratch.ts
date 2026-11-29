@@ -105,7 +105,7 @@ Later requests send \`Authorization: Bearer <token>\`. \`GET /v1/account\` retur
 
 The body is one uncompressed ustar archive of a repo. Allowed paths:
 
-- \`aarch64\` / \`armv7hl\` / \`i486\` \`/**/*.rpm\`
+- \`aarch64\` / \`armv7hl\` / \`i486\` / \`src\` \`/**/*.rpm\`
 - \`<arch>/repodata/repomd.xml\`
 - \`<arch>/repodata/<hex>-primary.xml.gz\`, \`filelists\`, \`other\`
 - \`<arch>/repodata/repomd.xml.asc\`
@@ -131,7 +131,7 @@ function iec(n: number): string {
   return `${value} ${units[i]}`;
 }
 
-const arches = new Set(["aarch64", "armv7hl", "i486"]);
+const arches = new Set(["aarch64", "armv7hl", "i486", "src"]);
 const seg = /^[A-Za-z0-9._+-]+$/;
 const REPO_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 
